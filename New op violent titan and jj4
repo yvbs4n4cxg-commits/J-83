@@ -1,0 +1,682 @@
+local Players = game:GetService("Players")
+local LocalPlayer = Players.LocalPlayer
+local UserInputService = game:GetService("UserInputService")
+local RunService = game:GetService("RunService")
+local StarterGui = game:GetService("StarterGui")
+
+-- Configuration
+local GUI_NAME = "-83"
+local ACCENT_COLOR = Color3.fromRGB(180, 20, 20)
+local TOGGLE_KEY = Enum.KeyCode.Insert
+local DISCORD_LINK = "https://discord.gg/n6qfnFw7w"
+
+-- State
+local Character
+local HitEvent
+local killAllMode = false
+local loopMode = false
+local selectedPlayers = {} -- Changed to table for multi-select
+local inFight = false
+local enabled = true
+
+-- ============================================
+-- REMOTE FINDER (Robust)
+-- ============================================
+local function findRemote()
+    local success, remotes = pcall(function()
+        return LocalPlayer:WaitForChild("Remotes", 5)
+    end)
+    
+    if success and remotes then
+        local hit = remotes:FindFirstChild("HitEvent")
+        if hit then return hit end
+    end
+    
+    for _, v in pairs(LocalPlayer:GetDescendants()) do
+        if v:IsA("RemoteEvent") and v.Name == "HitEvent" then
+            return v
+        end
+    end
+    
+    for _, v in pairs(LocalPlayer:GetChildren()) do
+        if v:IsA("RemoteEvent") then
+            warn("[Titan] Using fallback remote: " .. v.Name)
+            return v
+        end
+    end
+    
+    return nil
+end
+
+-- ============================================
+-- GUI INITIALIZATION FUNCTION
+-- ============================================
+local function initGUI()
+    print("[Titan] Starting initialization...")
+    
+    pcall(function()
+        StarterGui:SetCoreGuiEnabled(Enum.CoreGuiType.All, true)
+    end)
+
+    if LocalPlayer.Character then
+        Character = LocalPlayer.Character
+        print("[Titan] Character found immediately")
+    else
+        print("[Titan] Waiting for character...")
+        Character = LocalPlayer.CharacterAdded:Wait()
+        print("[Titan] Character loaded")
+    end
+    
+    HitEvent = findRemote()
+    
+    if not HitEvent then
+        warn("[Titan] Could not find HitEvent. Script may not work.")
+    else
+        print("[Titan] Remote found: " .. HitEvent.Name)
+    end
+
+    local guiSuccess, guiError = pcall(function()
+        -- ============================================
+        -- CREDIT SCREEN (Gritty Version)
+        -- ============================================
+        print("[Titan] Creating credit screen...")
+        local CreditGui = Instance.new("ScreenGui")
+        CreditGui.Name = "TitanCredit"
+        CreditGui.ResetOnSpawn = false
+        CreditGui.DisplayOrder = 10000
+        CreditGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+        CreditGui.Parent = LocalPlayer.PlayerGui
+        print("[Titan] CreditGui parented")
+
+        local CreditFrame = Instance.new("Frame")
+        CreditFrame.Size = UDim2.new(0, 420, 0, 220)
+        CreditFrame.Position = UDim2.new(0.5, -210, 0.5, -110)
+        CreditFrame.BackgroundColor3 = Color3.fromRGB(8, 8, 8)
+        CreditFrame.BorderSizePixel = 0
+        CreditFrame.Parent = CreditGui -- FIXED: Was CreditFrame
+
+        local CreditCorner = Instance.new("UICorner")
+        CreditCorner.CornerRadius = UDim.new(0, 2)
+        CreditCorner.Parent = CreditFrame
+
+        local TopLine = Instance.new("Frame")
+        TopLine.Size = UDim2.new(1, 0, 0, 3)
+        TopLine.BackgroundColor3 = ACCENT_COLOR
+        TopLine.BorderSizePixel = 0
+        TopLine.Parent = CreditFrame
+
+        local TitleShadow = Instance.new("TextLabel")
+        TitleShadow.Size = UDim2.new(1, 0, 0, 40)
+        TitleShadow.Position = UDim2.new(0, 2, 0, 22)
+        TitleShadow.BackgroundTransparency = 1
+        TitleShadow.Text = "TITAN"
+        TitleShadow.TextColor3 = Color3.fromRGB(40, 40, 40)
+        TitleShadow.Font = Enum.Font.Antique
+        TitleShadow.TextSize = 36
+        TitleShadow.Parent = CreditFrame
+
+        local CreditTitle = Instance.new("TextLabel")
+        CreditTitle.Size = UDim2.new(1, 0, 0, 40)
+        CreditTitle.Position = UDim2.new(0, 0, 0, 20)
+        CreditTitle.BackgroundTransparency = 1
+        CreditTitle.Text = "TITAN"
+        CreditTitle.TextColor3 = Color3.fromRGB(240, 240, 240)
+        CreditTitle.Font = Enum.Font.Antique
+        CreditTitle.TextSize = 36
+        CreditTitle.Parent = CreditFrame
+
+        local CreditName = Instance.new("TextLabel")
+        CreditName.Size = UDim2.new(1, 0, 0, 50)
+        CreditName.Position = UDim2.new(0, 0, 0, 70)
+        CreditName.BackgroundTransparency = 1
+        CreditName.Text = "Titan & j4"
+        CreditName.TextColor3 = ACCENT_COLOR
+        CreditName.Font = Enum.Font.Code
+        CreditName.TextSize = 28
+        CreditName.Parent = CreditFrame
+
+        -- CLICKABLE DISCORD LINK BUTTON
+        local DiscordButton = Instance.new("TextButton")
+        DiscordButton.Size = UDim2.new(1, -20, 0, 25)
+        DiscordButton.Position = UDim2.new(0, 10, 0, 105)
+        DiscordButton.BackgroundColor3 = Color3.fromRGB(20, 20, 20)
+        DiscordButton.BorderSizePixel = 0
+        DiscordButton.Text = "🔗 " .. DISCORD_LINK .. " (click to copy)"
+        DiscordButton.TextColor3 = Color3.fromRGB(80, 150, 255)
+        DiscordButton.Font = Enum.Font.Code
+        DiscordButton.TextSize = 12
+        DiscordButton.Parent = CreditFrame
+        
+        local DiscordCorner = Instance.new("UICorner")
+        DiscordCorner.CornerRadius = UDim.new(0, 3)
+        DiscordCorner.Parent = DiscordButton
+        
+        local DiscordBorder = Instance.new("UIStroke")
+        DiscordBorder.Color = Color3.fromRGB(80, 150, 255)
+        DiscordBorder.Thickness = 1
+        DiscordBorder.Transparency = 0.7
+        DiscordBorder.Parent = DiscordButton
+
+        -- Hover effect
+        DiscordButton.MouseEnter:Connect(function()
+            DiscordButton.BackgroundColor3 = Color3.fromRGB(30, 30, 40)
+            DiscordBorder.Transparency = 0
+        end)
+        DiscordButton.MouseLeave:Connect(function()
+            DiscordButton.BackgroundColor3 = Color3.fromRGB(20, 20, 20)
+            DiscordBorder.Transparency = 0.7
+        end)
+
+        -- Click to copy
+        DiscordButton.MouseButton1Click:Connect(function()
+            local copied = false
+            pcall(function()
+                if setclipboard then
+                    setclipboard(DISCORD_LINK)
+                    copied = true
+                end
+            end)
+            
+            if copied then
+                DiscordButton.Text = "✓ copied to clipboard!"
+                DiscordButton.TextColor3 = Color3.fromRGB(100, 255, 100)
+            else
+                DiscordButton.Text = "link: " .. DISCORD_LINK
+                DiscordButton.TextColor3 = Color3.fromRGB(255, 200, 100)
+                print("[Titan] Discord link: " .. DISCORD_LINK)
+            end
+            
+            task.delay(2, function()
+                DiscordButton.Text = "🔗 " .. DISCORD_LINK .. " (click to copy)"
+                DiscordButton.TextColor3 = Color3.fromRGB(80, 150, 255)
+            end)
+        end)
+
+        local CreditSub = Instance.new("TextLabel")
+        CreditSub.Size = UDim2.new(1, 0, 0, 20)
+        CreditSub.Position = UDim2.new(0, 0, 0, 135)
+        CreditSub.BackgroundTransparency = 1
+        CreditSub.Text = "original script by followedtitan"
+        CreditSub.TextColor3 = Color3.fromRGB(100, 100, 100)
+        CreditSub.Font = Enum.Font.Code
+        CreditSub.TextSize = 11
+        CreditSub.Parent = CreditFrame
+
+        local ContinueButton = Instance.new("TextButton")
+        ContinueButton.Size = UDim2.new(0, 180, 0, 35)
+        ContinueButton.Position = UDim2.new(0.5, -90, 0, 165)
+        ContinueButton.BackgroundColor3 = Color3.fromRGB(25, 25, 25)
+        ContinueButton.BorderSizePixel = 0
+        ContinueButton.Text = "ENTER"
+        ContinueButton.TextColor3 = Color3.fromRGB(200, 200, 200)
+        ContinueButton.Font = Enum.Font.Code
+        ContinueButton.TextSize = 14
+        ContinueButton.Parent = CreditFrame
+
+        local ContinueCorner = Instance.new("UICorner")
+        ContinueCorner.CornerRadius = UDim.new(0, 2)
+        ContinueCorner.Parent = ContinueButton
+
+        local ButtonBorder = Instance.new("UIStroke")
+        ButtonBorder.Color = ACCENT_COLOR
+        ButtonBorder.Thickness = 1
+        ButtonBorder.Transparency = 0.5
+        ButtonBorder.Parent = ContinueButton
+
+        ContinueButton.MouseEnter:Connect(function()
+            ContinueButton.BackgroundColor3 = Color3.fromRGB(35, 35, 35)
+            ButtonBorder.Transparency = 0
+        end)
+        ContinueButton.MouseLeave:Connect(function()
+            ContinueButton.BackgroundColor3 = Color3.fromRGB(25, 25, 25)
+            ButtonBorder.Transparency = 0.5
+        end)
+
+        local continueEvent = Instance.new("BindableEvent")
+        ContinueButton.MouseButton1Click:Connect(function()
+            continueEvent:Fire()
+        end)
+
+        task.spawn(function()
+            task.wait(5)
+            continueEvent:Fire()
+        end)
+
+        continueEvent.Event:Wait()
+        CreditGui:Destroy()
+        print("[Titan] Credit screen closed")
+
+        -- ============================================
+        -- MAIN GUI
+        -- ============================================
+        print("[Titan] Creating main GUI...")
+        local ScreenGui = Instance.new("ScreenGui")
+        ScreenGui.Name = GUI_NAME
+        ScreenGui.ResetOnSpawn = false
+        ScreenGui.DisplayOrder = 10000
+        ScreenGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+        ScreenGui.Parent = LocalPlayer.PlayerGui
+        print("[Titan] Main GUI parented")
+
+        local MainFrame = Instance.new("Frame")
+        MainFrame.Size = UDim2.new(0, 240, 0, 480)
+        MainFrame.Position = UDim2.new(0, 20, 0.5, -240)
+        MainFrame.BackgroundColor3 = Color3.fromRGB(12, 12, 12)
+        MainFrame.BorderSizePixel = 0
+        MainFrame.Active = true
+        MainFrame.Draggable = true
+        MainFrame.Parent = ScreenGui
+
+        local UICorner = Instance.new("UICorner")
+        UICorner.CornerRadius = UDim.new(0, 6)
+        UICorner.Parent = MainFrame
+
+        local Header = Instance.new("Frame")
+        Header.Size = UDim2.new(1, 0, 0, 35)
+        Header.BackgroundColor3 = ACCENT_COLOR
+        Header.BorderSizePixel = 0
+        Header.Parent = MainFrame
+
+        local HeaderCorner = Instance.new("UICorner")
+        HeaderCorner.CornerRadius = UDim.new(0, 6)
+        HeaderCorner.Parent = Header
+
+        local TitleLabel = Instance.new("TextLabel")
+        TitleLabel.Size = UDim2.new(1, 0, 1, 0)
+        TitleLabel.BackgroundTransparency = 1
+        TitleLabel.Text = "PITY [-83]"
+        TitleLabel.TextColor3 = Color3.fromRGB(255, 255, 255)
+        TitleLabel.Font = Enum.Font.Antique
+        TitleLabel.TextSize = 16
+        TitleLabel.Parent = Header
+
+        local TargetBox = Instance.new("Frame")
+        TargetBox.Size = UDim2.new(1, -10, 0, 40)
+        TargetBox.Position = UDim2.new(0, 5, 0, 40)
+        TargetBox.BackgroundColor3 = Color3.fromRGB(22, 22, 22)
+        TargetBox.BorderSizePixel = 0
+        TargetBox.Parent = MainFrame
+        Instance.new("UICorner", TargetBox).CornerRadius = UDim.new(0, 4)
+
+        local TargetLabel = Instance.new("TextLabel")
+        TargetLabel.Size = UDim2.new(1, -10, 1, 0)
+        TargetLabel.Position = UDim2.new(0, 8, 0, 0)
+        TargetLabel.BackgroundTransparency = 1
+        TargetLabel.Text = "NO TARGETS SELECTED"
+        TargetLabel.TextColor3 = Color3.fromRGB(150, 150, 150)
+        TargetLabel.Font = Enum.Font.GothamBold
+        TargetLabel.TextSize = 11
+        TargetLabel.TextXAlignment = Enum.TextXAlignment.Left
+        TargetLabel.TextWrapped = true
+        TargetLabel.Parent = TargetBox
+
+        local ActionFrame = Instance.new("Frame")
+        ActionFrame.Size = UDim2.new(1, -10, 0, 35)
+        ActionFrame.Position = UDim2.new(0, 5, 0, 85)
+        ActionFrame.BackgroundTransparency = 1
+        ActionFrame.Parent = MainFrame
+
+        local EquipButton = Instance.new("TextButton")
+        EquipButton.Size = UDim2.new(0.5, -3, 1, 0)
+        EquipButton.BackgroundColor3 = Color3.fromRGB(40, 40, 40)
+        EquipButton.BorderSizePixel = 0
+        EquipButton.Text = "EQUIP FIST"
+        EquipButton.TextColor3 = Color3.fromRGB(200, 200, 200)
+        EquipButton.Font = Enum.Font.GothamBold
+        EquipButton.TextSize = 11
+        EquipButton.Parent = ActionFrame
+        Instance.new("UICorner", EquipButton).CornerRadius = UDim.new(0, 4)
+
+        local KillButton = Instance.new("TextButton")
+        KillButton.Size = UDim2.new(0.5, -3, 1, 0)
+        KillButton.Position = UDim2.new(0.5, 3, 0, 0)
+        KillButton.BackgroundColor3 = Color3.fromRGB(120, 20, 20)
+        KillButton.BorderSizePixel = 0
+        KillButton.Text = "INSTANT KILL"
+        KillButton.TextColor3 = Color3.fromRGB(255, 255, 255)
+        KillButton.Font = Enum.Font.GothamBold
+        KillButton.TextSize = 11
+        KillButton.Parent = ActionFrame
+        Instance.new("UICorner", KillButton).CornerRadius = UDim.new(0, 4)
+
+        local ControlsFrame = Instance.new("Frame")
+        ControlsFrame.Size = UDim2.new(1, -10, 0, 30)
+        ControlsFrame.Position = UDim2.new(0, 5, 0, 125)
+        ControlsFrame.BackgroundTransparency = 1
+        ControlsFrame.Parent = MainFrame
+
+        local KAButton = Instance.new("TextButton")
+        KAButton.Size = UDim2.new(0.33, -3, 1, 0)
+        KAButton.BackgroundColor3 = Color3.fromRGB(30, 30, 30)
+        KAButton.BorderSizePixel = 0
+        KAButton.Text = "KILL ALL"
+        KAButton.TextColor3 = Color3.fromRGB(150, 150, 150)
+        KAButton.Font = Enum.Font.GothamBold
+        KAButton.TextSize = 10
+        KAButton.Parent = ControlsFrame
+        Instance.new("UICorner", KAButton).CornerRadius = UDim.new(0, 4)
+
+        local LoopButton = Instance.new("TextButton")
+        LoopButton.Size = UDim2.new(0.33, -3, 1, 0)
+        LoopButton.Position = UDim2.new(0.33, 3, 0, 0)
+        LoopButton.BackgroundColor3 = Color3.fromRGB(30, 30, 30)
+        LoopButton.BorderSizePixel = 0
+        LoopButton.Text = "LOOP"
+        LoopButton.TextColor3 = Color3.fromRGB(150, 150, 150)
+        LoopButton.Font = Enum.Font.GothamBold
+        LoopButton.TextSize = 10
+        LoopButton.Parent = ControlsFrame
+        Instance.new("UICorner", LoopButton).CornerRadius = UDim.new(0, 4)
+
+        local StopButton = Instance.new("TextButton")
+        StopButton.Size = UDim2.new(0.33, -3, 1, 0)
+        StopButton.Position = UDim2.new(0.66, 6, 0, 0)
+        StopButton.BackgroundColor3 = Color3.fromRGB(60, 20, 20)
+        StopButton.BorderSizePixel = 0
+        StopButton.Text = "STOP"
+        StopButton.TextColor3 = Color3.fromRGB(255, 100, 100)
+        StopButton.Font = Enum.Font.GothamBold
+        StopButton.TextSize = 10
+        StopButton.Parent = ControlsFrame
+        Instance.new("UICorner", StopButton).CornerRadius = UDim.new(0, 4)
+
+        local ListContainer = Instance.new("ScrollingFrame")
+        ListContainer.Size = UDim2.new(1, -10, 1, -170)
+        ListContainer.Position = UDim2.new(0, 5, 0, 160)
+        ListContainer.BackgroundTransparency = 1
+        ListContainer.ScrollBarThickness = 4
+        ListContainer.CanvasSize = UDim2.new(0, 0, 0, 0)
+        ListContainer.Parent = MainFrame
+
+        local UIListLayout = Instance.new("UIListLayout")
+        UIListLayout.SortOrder = Enum.SortOrder.Name
+        UIListLayout.Padding = UDim.new(0, 2)
+        UIListLayout.Parent = ListContainer
+
+        UIListLayout:GetPropertyChangedSignal("AbsoluteContentSize"):Connect(function()
+            ListContainer.CanvasSize = UDim2.new(0, 0, 0, UIListLayout.AbsoluteContentSize.Y)
+        end)
+
+        local isVisible = true
+        UserInputService.InputBegan:Connect(function(input, gameProcessed)
+            if gameProcessed then return end
+            if input.KeyCode == TOGGLE_KEY then
+                isVisible = not isVisible
+                MainFrame.Visible = isVisible
+            end
+        end)
+
+        local function enterFight()
+            if inFight then return end
+            if HitEvent then
+                pcall(function()
+                    HitEvent:FireServer("CoreEvent", "Fight")
+                end)
+            end
+            inFight = true
+        end
+
+        local function fireInstantKill(targetChar)
+            if not targetChar or not HitEvent then return end
+            
+            local tRoot = targetChar:FindFirstChild("HumanoidRootPart")
+            local tHead = targetChar:FindFirstChild("Head")
+            local LeftHand = Character:FindFirstChild("LeftHand") or Character:FindFirstChild("Left Arm")
+            local Root = Character:FindFirstChild("HumanoidRootPart")
+            
+            if tRoot and LeftHand and Root then
+                local hitPart = tHead or tRoot
+                local hitPos = hitPart.Position
+                local normal = (Root.Position - hitPos).Unit
+                
+                for i = 1, 10 do
+                    pcall(function()
+                        HitEvent:FireServer(
+                            "HitEvent",
+                            "Punch",
+                            {
+                                Normal = normal,
+                                Instance = hitPart,
+                                Position = hitPos
+                            },
+                            {
+                                SprintAttack = false,
+                                Combo = 3,
+                                Limb = LeftHand,
+                                Anim = 2,
+                                NonHit = false
+                            }
+                        )
+                    end)
+                end
+            end
+        end
+
+        local function updateTargetDisplay()
+            local count = 0
+            for _ in pairs(selectedPlayers) do
+                count += 1
+            end
+            
+            if count > 0 then
+                TargetLabel.Text = count .. " TARGETS SELECTED"
+                TargetLabel.TextColor3 = Color3.fromRGB(100, 220, 100)
+            else
+                TargetLabel.Text = "NO TARGETS SELECTED"
+                TargetLabel.TextColor3 = Color3.fromRGB(150, 150, 150)
+            end
+        end
+
+        EquipButton.MouseButton1Click:Connect(function()
+            local count = 0
+            for _ in pairs(selectedPlayers) do
+                count += 1
+            end
+            
+            if count == 0 then
+                TargetLabel.Text = "SELECT TARGETS FIRST"
+                TargetLabel.TextColor3 = Color3.fromRGB(255, 100, 100)
+                task.delay(2, updateTargetDisplay)
+                return
+            end
+            enterFight()
+            TargetLabel.Text = "FIST EQUIPPED - READY"
+            TargetLabel.TextColor3 = Color3.fromRGB(255, 200, 50)
+        end)
+
+        KillButton.MouseButton1Click:Connect(function()
+            local count = 0
+            for _ in pairs(selectedPlayers) do
+                count += 1
+            end
+            
+            if count == 0 then
+                TargetLabel.Text = "SELECT TARGETS FIRST"
+                TargetLabel.TextColor3 = Color3.fromRGB(255, 100, 100)
+                task.delay(2, updateTargetDisplay)
+                return
+            end
+            if not inFight then
+                TargetLabel.Text = "EQUIP FIST FIRST"
+                TargetLabel.TextColor3 = Color3.fromRGB(255, 100, 100)
+                task.delay(2, updateTargetDisplay)
+                return
+            end
+            
+            for plr, _ in pairs(selectedPlayers) do
+                if plr.Character then
+                    fireInstantKill(plr.Character)
+                end
+            end
+            
+            TargetLabel.Text = "KILL EXECUTED"
+            TargetLabel.TextColor3 = Color3.fromRGB(255, 50, 50)
+            task.delay(2, updateTargetDisplay)
+        end)
+
+        KAButton.MouseButton1Click:Connect(function()
+            killAllMode = not killAllMode
+            -- Clear specific selections when toggling kill all
+            selectedPlayers = {}
+            updateTargetDisplay()
+            KAButton.TextColor3 = killAllMode and Color3.fromRGB(255, 50, 50) or Color3.fromRGB(150, 150, 150)
+            KAButton.BackgroundColor3 = killAllMode and Color3.fromRGB(50, 20, 20) or Color3.fromRGB(30, 30, 30)
+            
+            if killAllMode then
+                enterFight()
+            end
+        end)
+
+        LoopButton.MouseButton1Click:Connect(function()
+            loopMode = not loopMode
+            LoopButton.TextColor3 = loopMode and Color3.fromRGB(50, 255, 50) or Color3.fromRGB(150, 150, 150)
+            LoopButton.BackgroundColor3 = loopMode and Color3.fromRGB(20, 50, 20) or Color3.fromRGB(30, 30, 30)
+        end)
+
+        StopButton.MouseButton1Click:Connect(function()
+            killAllMode = false
+            loopMode = false
+            selectedPlayers = {}
+            inFight = false
+            enabled = false
+            updateTargetDisplay()
+            
+            KAButton.TextColor3 = Color3.fromRGB(150, 150, 150)
+            KAButton.BackgroundColor3 = Color3.fromRGB(30, 30, 30)
+            LoopButton.TextColor3 = Color3.fromRGB(150, 150, 150)
+            LoopButton.BackgroundColor3 = Color3.fromRGB(30, 30, 30)
+            
+            task.delay(0.5, function()
+                enabled = true
+            end)
+        end)
+
+        local function createPlayerButton(player)
+            if player == LocalPlayer then return end
+
+            local ButtonContainer = Instance.new("Frame")
+            ButtonContainer.Size = UDim2.new(1, 0, 0, 28)
+            ButtonContainer.BackgroundTransparency = 1
+            ButtonContainer.Parent = ListContainer
+
+            local Button = Instance.new("TextButton")
+            Button.Size = UDim2.new(1, -30, 1, 0)
+            Button.Position = UDim2.new(0, 30, 0, 0)
+            Button.BackgroundColor3 = Color3.fromRGB(28, 28, 28)
+            Button.BorderSizePixel = 0
+            Button.Text = player.DisplayName ~= "" and player.DisplayName or player.Name
+            Button.TextColor3 = Color3.fromRGB(220, 220, 220)
+            Button.Font = Enum.Font.Gotham
+            Button.TextSize = 12
+            Button.Parent = ButtonContainer
+            
+            local BtnCorner = Instance.new("UICorner")
+            BtnCorner.CornerRadius = UDim.new(0, 3)
+            BtnCorner.Parent = Button
+
+            -- Checkbox indicator
+            local CheckIndicator = Instance.new("Frame")
+            CheckIndicator.Size = UDim2.new(0, 20, 0, 20)
+            CheckIndicator.Position = UDim2.new(0, 5, 0.5, -10)
+            CheckIndicator.BackgroundColor3 = Color3.fromRGB(40, 40, 40)
+            CheckIndicator.BorderSizePixel = 0
+            CheckIndicator.Parent = ButtonContainer
+            Instance.new("UICorner", CheckIndicator).CornerRadius = UDim.new(0, 3)
+
+            local function updateSelectionState()
+                if selectedPlayers[player] then
+                    CheckIndicator.BackgroundColor3 = ACCENT_COLOR
+                    Button.BackgroundColor3 = Color3.fromRGB(40, 20, 20)
+                else
+                    CheckIndicator.BackgroundColor3 = Color3.fromRGB(40, 40, 40)
+                    Button.BackgroundColor3 = Color3.fromRGB(28, 28, 28)
+                end
+            end
+
+            Button.MouseEnter:Connect(function()
+                if not selectedPlayers[player] then
+                    Button.BackgroundColor3 = Color3.fromRGB(40, 40, 40)
+                end
+            end)
+            Button.MouseLeave:Connect(function()
+                if not selectedPlayers[player] then
+                    Button.BackgroundColor3 = Color3.fromRGB(28, 28, 28)
+                end
+            end)
+
+            Button.MouseButton1Click:Connect(function()
+                if selectedPlayers[player] then
+                    selectedPlayers[player] = nil
+                else
+                    selectedPlayers[player] = true
+                end
+                -- Disable kill all mode if manual selection happens
+                if killAllMode then
+                    killAllMode = false
+                    KAButton.TextColor3 = Color3.fromRGB(150, 150, 150)
+                    KAButton.BackgroundColor3 = Color3.fromRGB(30, 30, 30)
+                end
+                updateSelectionState()
+                updateTargetDisplay()
+            end)
+            
+            updateSelectionState()
+        end
+
+        local function updateList()
+            for _, child in pairs(ListContainer:GetChildren()) do
+                if child:IsA("GuiObject") then child:Destroy() end
+            end
+            
+            for _, player in pairs(Players:GetPlayers()) do
+                createPlayerButton(player)
+            end
+        end
+
+        RunService.Heartbeat:Connect(function()
+            if not enabled then return end
+            
+            if killAllMode then
+                for _, plr in pairs(Players:GetPlayers()) do
+                    if plr ~= LocalPlayer and plr.Character then
+                        fireInstantKill(plr.Character)
+                    end
+                end
+            elseif next(selectedPlayers) and loopMode and inFight then
+                for plr, _ in pairs(selectedPlayers) do
+                    if plr.Character then
+                        fireInstantKill(plr.Character)
+                    end
+                end
+            end
+        end)
+
+        task.wait(0.5)
+        updateList()
+
+        Players.PlayerAdded:Connect(updateList)
+        Players.PlayerRemoving:Connect(function(plr)
+            if selectedPlayers[plr] then
+                selectedPlayers[plr] = nil
+                updateTargetDisplay()
+            end
+            updateList()
+        end)
+        
+        LocalPlayer.CharacterAdded:Connect(function(char)
+            Character = char
+            inFight = false
+        end)
+
+        print("[Titan] Main GUI created successfully")
+    end)
+
+    if not guiSuccess then
+        warn("[Titan] GUI creation failed: " .. tostring(guiError))
+    else
+        print("[Titan] loaded - credits to Titan & j4")
+    end
+end
+
+-- Start the script
+task.spawn(initGUI)
