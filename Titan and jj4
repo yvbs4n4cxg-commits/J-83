@@ -1,0 +1,138 @@
+local Players = game:GetService("Players")
+local LocalPlayer = Players.LocalPlayer
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local UserInputService = game:GetService("UserInputService")
+
+local ACCENT = Color3.fromRGB(180, 20, 20)
+local damageBoost = 2
+local dmgEnabled = false
+
+-- Find Combat Remote
+local CombatEvent = nil
+pcall(function()
+    CombatEvent = ReplicatedStorage:WaitForChild("Remotes"):WaitForChild("Combat", 5)
+end)
+
+if not CombatEvent then
+    warn("[olliE] Combat remote not found!")
+    return
+end
+
+-- GUI
+local ScreenGui = Instance.new("ScreenGui")
+ScreenGui.Name = "TitanScript"
+ScreenGui.ResetOnSpawn = false
+ScreenGui.DisplayOrder = 10000
+ScreenGui.Parent = LocalPlayer.PlayerGui
+
+local MainFrame = Instance.new("Frame")
+MainFrame.Size = UDim2.new(0, 180, 0, 160)
+MainFrame.Position = UDim2.new(0.5, -90, 0.5, -80)
+MainFrame.BackgroundColor3 = Color3.fromRGB(15, 15, 15)
+MainFrame.BorderSizePixel = 0
+MainFrame.Active = true
+MainFrame.Draggable = true
+MainFrame.Parent = ScreenGui
+Instance.new("UICorner", MainFrame).CornerRadius = UDim.new(0, 8)
+
+local Header = Instance.new("Frame")
+Header.Size = UDim2.new(1, 0, 0, 30)
+Header.BackgroundColor3 = ACCENT
+Header.BorderSizePixel = 0
+Header.Parent = MainFrame
+Instance.new("UICorner", Header).CornerRadius = UDim.new(0, 8)
+
+local Title = Instance.new("TextLabel")
+Title.Size = UDim2.new(1, 0, 1, 0)
+Title.BackgroundTransparency = 1
+Title.Text = "TITAN SCRIPT"
+Title.TextColor3 = Color3.fromRGB(255, 255, 255)
+Title.Font = Enum.Font.GothamBold
+Title.TextSize = 14
+Title.Parent = Header
+
+local StatusLabel = Instance.new("TextLabel")
+StatusLabel.Size = UDim2.new(1, -10, 0, 25)
+StatusLabel.Position = UDim2.new(0, 5, 0, 40)
+StatusLabel.BackgroundTransparency = 1
+StatusLabel.Text = "DMG: OFF"
+StatusLabel.TextColor3 = Color3.fromRGB(150, 150, 150)
+StatusLabel.Font = Enum.Font.Gotham
+StatusLabel.TextSize = 12
+StatusLabel.Parent = MainFrame
+
+local MultiLabel = Instance.new("TextLabel")
+MultiLabel.Size = UDim2.new(1, -10, 0, 25)
+MultiLabel.Position = UDim2.new(0, 5, 0, 65)
+MultiLabel.BackgroundTransparency = 1
+MultiLabel.Text = "Multiplier: 2x"
+MultiLabel.TextColor3 = Color3.fromRGB(200, 200, 200)
+MultiLabel.Font = Enum.Font.Gotham
+MultiLabel.TextSize = 12
+MultiLabel.Parent = MainFrame
+
+local ToggleBtn = Instance.new("TextButton")
+ToggleBtn.Size = UDim2.new(1, -10, 0, 35)
+ToggleBtn.Position = UDim2.new(0, 5, 0, 95)
+ToggleBtn.BackgroundColor3 = Color3.fromRGB(40, 40, 40)
+ToggleBtn.BorderSizePixel = 0
+ToggleBtn.Text = "TOGGLE DMG BOOST"
+ToggleBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+ToggleBtn.Font = Enum.Font.GothamBold
+ToggleBtn.TextSize = 12
+ToggleBtn.Parent = MainFrame
+Instance.new("UICorner", ToggleBtn).CornerRadius = UDim.new(0, 6)
+
+local PlusBtn = Instance.new("TextButton")
+PlusBtn.Size = UDim2.new(0.5, -5, 0, 25)
+PlusBtn.Position = UDim2.new(0, 5, 0, 135)
+PlusBtn.BackgroundColor3 = Color3.fromRGB(30, 30, 30)
+PlusBtn.BorderSizePixel = 0
+PlusBtn.Text = "+"
+PlusBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+PlusBtn.Font = Enum.Font.GothamBold
+PlusBtn.TextSize = 14
+PlusBtn.Parent = MainFrame
+Instance.new("UICorner", PlusBtn).CornerRadius = UDim.new(0, 4)
+
+local MinusBtn = Instance.new("TextButton")
+MinusBtn.Size = UDim2.new(0.5, -5, 0, 25)
+MinusBtn.Position = UDim2.new(0.5, 5, 0, 135)
+MinusBtn.BackgroundColor3 = Color3.fromRGB(30, 30, 30)
+MinusBtn.BorderSizePixel = 0
+MinusBtn.Text = "-"
+MinusBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+MinusBtn.Font = Enum.Font.GothamBold
+MinusBtn.TextSize = 14
+MinusBtn.Parent = MainFrame
+Instance.new("UICorner", MinusBtn).CornerRadius = UDim.new(0, 4)
+
+local function refreshUI()
+    if dmgEnabled then
+        StatusLabel.Text = "DMG: ON"
+        StatusLabel.TextColor3 = Color3.fromRGB(100, 255, 100)
+        ToggleBtn.BackgroundColor3 = ACCENT
+    else
+        StatusLabel.Text = "DMG: OFF"
+        StatusLabel.TextColor3 = Color3.fromRGB(150, 150, 150)
+        ToggleBtn.BackgroundColor3 = Color3.fromRGB(40, 40, 40)
+    end
+    MultiLabel.Text = "Multiplier: " .. damageBoost .. "x"
+end
+
+ToggleBtn.MouseButton1Click:Connect(function()
+    dmgEnabled = not dmgEnabled
+    refreshUI()
+end)
+
+PlusBtn.MouseButton1Click:Connect(function()
+    damageBoost = math.min(10, damageBoost + 1)
+    refreshUI()
+end)
+
+MinusBtn.MouseButton1Click:Connect(function()
+    damageBoost = math.max(1, damageBoost - 1)
+    refreshUI()
+end)
+
+print("[olliE] Titan Script GUI Loaded")
