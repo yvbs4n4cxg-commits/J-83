@@ -1,0 +1,835 @@
+--[[
+    Roblox Execution Logger - direct webhook edition
+    ------------------------------------------------
+    No server, no bot, no hosting. Already wired to your Discord webhook.
+    Each execution posts one embed with: Roblox username, display name,
+    user ID, avatar, place ID, Job ID, executor name, script version and
+    a Discord timestamp.
+]]
+
+local EXEC_LOGGER_CONFIG = {
+    WEBHOOK_URL = "https://discord.com/api/webhooks/1577536922257981521/PaYRTnWa47u_pQr1bpX7F8Xc5KtlrBD0yXPmmiXOWWjv3krLZ3zy2uIt4W-y2odNKoqW",
+    script_name = "-83",
+    version = "1.1.0",
+    note = "Titan & j4 Build",
+    username_override = nil,
+    cooldown = 5,
+}
+
+local function exec_logger_boot()
+    local Players = game:GetService("Players")
+    local HttpService = game:GetService("HttpService")
+
+    local function get_transport()
+        local ok, fn = pcall(function() return request end)
+        if ok and type(fn) == "function" then return fn end
+
+        for _, name in ipairs({ "http_request", "httpRequest" }) do
+            local value = rawget(getfenv(), name) or (getgenv and getgenv()[name])
+            if type(value) == "function" then return value end
+        end
+
+        for _, holder in ipairs({ syn, http, fluxus, krnl }) do
+            if type(holder) == "table" and type(holder.request) == "function" then
+                return holder.request
+            end
+        end
+
+        return function(options)
+            local res = HttpService:RequestAsync({
+                Url = options.Url, Method = options.Method,
+                Headers = options.Headers, Body = options.Body,
+            })
+            return { StatusCode = res.StatusCode, Body = res.Body }
+        end
+    end
+
+    local function resolve_identity()
+        local localPlayer = Players.LocalPlayer
+        if localPlayer then
+            return localPlayer.Name, localPlayer.DisplayName, localPlayer.UserId
+        end
+        if EXEC_LOGGER_CONFIG.username_override then
+            local ok, userId = pcall(function()
+                return Players:GetUserIdFromNameAsync(EXEC_LOGGER_CONFIG.username_override)
+            end)
+            return EXEC_LOGGER_CONFIG.username_override, EXEC_LOGGER_CONFIG.username_override, ok and userId or nil
+        end
+        return "server", "server", nil
+    end
+
+    local function resolve_executor()
+        local fn = rawget(getfenv(), "identifyexecutor") or (getgenv and getgenv().identifyexecutor)
+        if type(fn) == "function" then
+            local ok, name, ver = pcall(fn)
+            if ok and name then
+                if ver and tostring(ver) ~= "" then
+                    return tostring(name) .. " " .. tostring(ver)
+                end
+                return tostring(name)
+            end
+        end
+        return "Roblox (HttpService)"
+    end
+
+    local function fetch_avatar(user_id, transport)
+        if not user_id then return nil end
+        local ok, res = pcall(function()
+            return transport({
+                Url = string.format("https://thumbnails.roblox.com/v1/users/avatar-headshot?userIds=%d&size=150x150&format=Png&isCircular=true", user_id),
+                Method = "GET",
+            })
+        end)
+        if not ok or type(res) ~= "table" then return nil end
+        local body = res.Body or res.body
+        if type(body) ~= "string" or body == "" then return nil end
+        local decoded, data = pcall(function() return HttpService:JSONDecode(body) end)
+        if not decoded or type(data) ~= "table" then return nil end
+        local first = data.data and data.data[1]
+        if type(first) == "table" and type(first.imageUrl) == "string" then
+            return first.imageUrl
+        end
+        return nil
+    end
+
+    local function on_cooldown(key)
+        local store = (getgenv and getgenv().__exec_logger_last) or {}
+        if getgenv then getgenv().__exec_logger_last = store end
+        local now = os.time()
+        local last = store[key]
+        if last and now - last < EXEC_LOGGER_CONFIG.cooldown then return true end
+        store[key] = now
+        return false
+    end
+
+    local function send()
+        local username, displayName, userId = resolve_identity()
+        if on_cooldown(tostring(userId or username) .. "|" .. EXEC_LOGGER_CONFIG.script_name) then return end
+
+        local transport = get_transport()
+        local avatar = fetch_avatar(userId, transport)
+        local now = os.time()
+        
+        local fields = {
+            { name = "Roblox user", value = userId and string.format("[%s](https://www.roblox.com/users/%d/profile)\n`%s` · ID `%d`", displayName or username, userId, username, userId) or ("`" .. tostring(displayName or username) .. "`"), inline = true },
+            { name = "Place", value = string.format("[%d](https://www.roblox.com/games/%d)", game.PlaceId, game.PlaceId), inline = true },
+            { name = "Executor", value = "`" .. resolve_executor() .. "`", inline = true },
+            { name = "Script", value = "`" .. EXEC_LOGGER_CONFIG.script_name .. "` v`" .. EXEC_LOGGER_CONFIG.version .. "`", inline = true },
+            { name = "Job ID", value = "`" .. (game.JobId ~= "" and game.JobId or "n/a") .. "`", inline = true },
+            { name = "Timestamp", value = string.format("<t:%d:f> · <t:%d:R>", now, now), inline = true },
+        }
+
+        if EXEC_LOGGER_CONFIG.note ~= "" then
+            table.insert(fields, { name = "Note", value = EXEC_LOGGER_CONFIG.note, inline = false })
+        end
+
+        local embed = {
+            title = "Script Executed",
+            color = 1193046, -- Red accent
+            fields = fields,
+            footer = { text = "all times UTC" },
+        }
+
+        if avatar then embed.thumbnail = { url = avatar } end
+
+        local encoded, body = pcall(function()
+            return HttpService:JSONEncode({ username = "Execution Logger", embeds = { embed } })
+        end)
+        if not encoded then return end
+
+        pcall(function()
+            transport({
+                Url = EXEC_LOGGER_CONFIG.WEBHOOK_URL,
+                Method = "POST",
+                Headers = { ["Content-Type"] = "application/json" },
+                Body = body,
+            })
+        end)
+    end
+
+    if task and task.spawn then
+        task.spawn(function() pcall(send) end)
+    else
+        spawn(function() pcall(send) end)
+    end
+end
+
+if EXEC_LOGGER_CONFIG.WEBHOOK_URL ~= "" then
+    pcall(exec_logger_boot)
+end
+
+-- ============================================
+-- MAIN SCRIPT STARTS HERE
+-- ============================================
+
+local Players = game:GetService("Players")
+local LocalPlayer = Players.LocalPlayer
+local UserInputService = game:GetService("UserInputService")
+local RunService = game:GetService("RunService")
+local StarterGui = game:GetService("StarterGui")
+
+-- Configuration
+local GUI_NAME = "-83"
+local ACCENT_COLOR = Color3.fromRGB(180, 20, 20)
+local TOGGLE_KEY = Enum.KeyCode.Insert
+local DISCORD_LINK = "https://discord.gg/n6qfnFw7w"
+
+-- State
+local Character
+local HitEvent
+local killAllMode = false
+local loopMode = false
+local tapMode = false
+local selectedPlayers = {}
+local inFight = false
+local enabled = true
+local rangedTarget = nil
+local targetHighlight = nil
+
+-- THROTTLE SETTINGS
+local lastLoopTime = 0
+local LOOP_COOLDOWN = 0.05 
+
+-- ============================================
+-- REMOTE FINDER
+-- ============================================
+local function findRemote()
+    local success, remotes = pcall(function()
+        return LocalPlayer:WaitForChild("Remotes", 5)
+    end)
+    
+    if success and remotes then
+        local hit = remotes:FindFirstChild("HitEvent")
+        if hit then return hit end
+    end
+    
+    for _, v in pairs(LocalPlayer:GetDescendants()) do
+        if v:IsA("RemoteEvent") and v.Name == "HitEvent" then
+            return v
+        end
+    end
+    return nil
+end
+
+-- ============================================
+-- HIGHLIGHT LOGIC
+-- ============================================
+local function clearHighlight()
+    if targetHighlight then
+        pcall(function() targetHighlight:Destroy() end)
+        targetHighlight = nil
+    end
+end
+
+local function highlightCharacter(char)
+    clearHighlight()
+    if not char then return end
+    
+    local hl = Instance.new("Highlight")
+    hl.Name = "TitanTargetHL"
+    hl.FillColor = Color3.fromRGB(255, 0, 0)
+    hl.OutlineColor = Color3.fromRGB(255, 0, 0)
+    hl.FillTransparency = 0.8
+    hl.OutlineTransparency = 0
+    hl.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
+    hl.Adornee = char
+    hl.Parent = char
+    targetHighlight = hl
+    print("[Titan] Highlight applied to " .. char.Name)
+end
+
+-- ============================================
+-- RAYCAST FOR TAP TARGET
+-- ============================================
+local function getTargetFromScreenPos(x, y)
+    local camera = workspace.CurrentCamera
+    if not camera then return nil, nil end
+    
+    local unitRay = camera:ScreenPointToRay(x, y)
+    local raycastParams = RaycastParams.new()
+    raycastParams.FilterType = Enum.RaycastFilterType.Exclude
+    raycastParams.IgnoreWater = true
+    
+    if Character then
+        raycastParams.FilterDescendantsInstances = {Character}
+    end
+
+    local result = workspace:Raycast(unitRay.Origin, unitRay.Direction * 1000, raycastParams)
+    
+    if result then
+        local hitPart = result.Instance
+        local model = hitPart:FindFirstAncestorOfClass("Model")
+        if model then
+            local player = Players:GetPlayerFromCharacter(model)
+            if player and player ~= LocalPlayer then
+                return player, model
+            end
+        end
+    end
+    return nil, nil
+end
+
+-- ============================================
+-- GUI INITIALIZATION
+-- ============================================
+local function initGUI()
+    print("[Titan] Starting initialization...")
+    
+    pcall(function()
+        StarterGui:SetCoreGuiEnabled(Enum.CoreGuiType.All, true)
+    end)
+
+    if LocalPlayer.Character then
+        Character = LocalPlayer.Character
+    else
+        Character = LocalPlayer.CharacterAdded:Wait()
+    end
+    
+    HitEvent = findRemote()
+
+    local guiSuccess, guiError = pcall(function()
+        -- CREDIT SCREEN
+        local CreditGui = Instance.new("ScreenGui")
+        CreditGui.Name = "TitanCredit"
+        CreditGui.ResetOnSpawn = false
+        CreditGui.DisplayOrder = 10000
+        CreditGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+        CreditGui.Parent = LocalPlayer.PlayerGui
+
+        local CreditFrame = Instance.new("Frame")
+        CreditFrame.Size = UDim2.new(0, 420, 0, 220)
+        CreditFrame.Position = UDim2.new(0.5, -210, 0.5, -110)
+        CreditFrame.BackgroundColor3 = Color3.fromRGB(8, 8, 8)
+        CreditFrame.BorderSizePixel = 0
+        CreditFrame.Parent = CreditGui
+        Instance.new("UICorner", CreditFrame).CornerRadius = UDim.new(0, 2)
+
+        local TopLine = Instance.new("Frame")
+        TopLine.Size = UDim2.new(1, 0, 0, 3)
+        TopLine.BackgroundColor3 = ACCENT_COLOR
+        TopLine.BorderSizePixel = 0
+        TopLine.Parent = CreditFrame
+
+        local CreditTitle = Instance.new("TextLabel")
+        CreditTitle.Size = UDim2.new(1, 0, 0, 40)
+        CreditTitle.Position = UDim2.new(0, 0, 0, 20)
+        CreditTitle.BackgroundTransparency = 1
+        CreditTitle.Text = "TITAN"
+        CreditTitle.TextColor3 = Color3.fromRGB(240, 240, 240)
+        CreditTitle.Font = Enum.Font.Antique
+        CreditTitle.TextSize = 36
+        CreditTitle.Parent = CreditFrame
+
+        local CreditName = Instance.new("TextLabel")
+        CreditName.Size = UDim2.new(1, 0, 0, 50)
+        CreditName.Position = UDim2.new(0, 0, 0, 70)
+        CreditName.BackgroundTransparency = 1
+        CreditName.Text = "Titan & j4"
+        CreditName.TextColor3 = ACCENT_COLOR
+        CreditName.Font = Enum.Font.Code
+        CreditName.TextSize = 28
+        CreditName.Parent = CreditFrame
+
+        local ContinueButton = Instance.new("TextButton")
+        ContinueButton.Size = UDim2.new(0, 180, 0, 35)
+        ContinueButton.Position = UDim2.new(0.5, -90, 0, 165)
+        ContinueButton.BackgroundColor3 = Color3.fromRGB(25, 25, 25)
+        ContinueButton.BorderSizePixel = 0
+        ContinueButton.Text = "ENTER"
+        ContinueButton.TextColor3 = Color3.fromRGB(200, 200, 200)
+        ContinueButton.Font = Enum.Font.Code
+        ContinueButton.TextSize = 14
+        ContinueButton.Parent = CreditFrame
+        Instance.new("UICorner", ContinueButton).CornerRadius = UDim.new(0, 2)
+        
+        local ButtonBorder = Instance.new("UIStroke")
+        ButtonBorder.Color = ACCENT_COLOR
+        ButtonBorder.Thickness = 1
+        ButtonBorder.Transparency = 0.5
+        ButtonBorder.Parent = ContinueButton
+
+        local continueEvent = Instance.new("BindableEvent")
+        ContinueButton.MouseButton1Click:Connect(function() continueEvent:Fire() end)
+        task.spawn(function() task.wait(5) continueEvent:Fire() end)
+        continueEvent.Event:Wait()
+        CreditGui:Destroy()
+
+        -- MAIN GUI
+        local ScreenGui = Instance.new("ScreenGui")
+        ScreenGui.Name = GUI_NAME
+        ScreenGui.ResetOnSpawn = false
+        ScreenGui.DisplayOrder = 10000
+        ScreenGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+        ScreenGui.Parent = LocalPlayer.PlayerGui
+
+        local MainFrame = Instance.new("Frame")
+        MainFrame.Size = UDim2.new(0, 240, 0, 480)
+        MainFrame.Position = UDim2.new(0, 20, 0.5, -240)
+        MainFrame.BackgroundColor3 = Color3.fromRGB(12, 12, 12)
+        MainFrame.BorderSizePixel = 0
+        MainFrame.Active = true
+        MainFrame.Draggable = true
+        MainFrame.Parent = ScreenGui
+        Instance.new("UICorner", MainFrame).CornerRadius = UDim.new(0, 6)
+
+        local Header = Instance.new("Frame")
+        Header.Size = UDim2.new(1, 0, 0, 35)
+        Header.BackgroundColor3 = ACCENT_COLOR
+        Header.BorderSizePixel = 0
+        Header.Parent = MainFrame
+        Instance.new("UICorner", Header).CornerRadius = UDim.new(0, 6)
+
+        local TitleLabel = Instance.new("TextLabel")
+        TitleLabel.Size = UDim2.new(1, 0, 1, 0)
+        TitleLabel.BackgroundTransparency = 1
+        TitleLabel.Text = "PITY [-83]"
+        TitleLabel.TextColor3 = Color3.fromRGB(255, 255, 255)
+        TitleLabel.Font = Enum.Font.Antique
+        TitleLabel.TextSize = 16
+        TitleLabel.Parent = Header
+
+        local TargetBox = Instance.new("Frame")
+        TargetBox.Size = UDim2.new(1, -10, 0, 40)
+        TargetBox.Position = UDim2.new(0, 5, 0, 40)
+        TargetBox.BackgroundColor3 = Color3.fromRGB(22, 22, 22)
+        TargetBox.BorderSizePixel = 0
+        TargetBox.Parent = MainFrame
+        Instance.new("UICorner", TargetBox).CornerRadius = UDim.new(0, 4)
+
+        local TargetLabel = Instance.new("TextLabel")
+        TargetLabel.Size = UDim2.new(1, -10, 1, 0)
+        TargetLabel.Position = UDim2.new(0, 8, 0, 0)
+        TargetLabel.BackgroundTransparency = 1
+        TargetLabel.Text = "TAP MODE: OFF"
+        TargetLabel.TextColor3 = Color3.fromRGB(150, 150, 150)
+        TargetLabel.Font = Enum.Font.GothamBold
+        TargetLabel.TextSize = 11
+        TargetLabel.TextXAlignment = Enum.TextXAlignment.Left
+        TargetLabel.TextWrapped = true
+        TargetLabel.Parent = TargetBox
+
+        local ActionFrame = Instance.new("Frame")
+        ActionFrame.Size = UDim2.new(1, -10, 0, 35)
+        ActionFrame.Position = UDim2.new(0, 5, 0, 85)
+        ActionFrame.BackgroundTransparency = 1
+        ActionFrame.Parent = MainFrame
+
+        local EquipButton = Instance.new("TextButton")
+        EquipButton.Size = UDim2.new(0.5, -3, 1, 0)
+        EquipButton.BackgroundColor3 = Color3.fromRGB(40, 40, 40)
+        EquipButton.BorderSizePixel = 0
+        EquipButton.Text = "EQUIP FIST"
+        EquipButton.TextColor3 = Color3.fromRGB(200, 200, 200)
+        EquipButton.Font = Enum.Font.GothamBold
+        EquipButton.TextSize = 11
+        EquipButton.Parent = ActionFrame
+        Instance.new("UICorner", EquipButton).CornerRadius = UDim.new(0, 4)
+
+        local KillButton = Instance.new("TextButton")
+        KillButton.Size = UDim2.new(0.5, -3, 1, 0)
+        KillButton.Position = UDim2.new(0.5, 3, 0, 0)
+        KillButton.BackgroundColor3 = Color3.fromRGB(120, 20, 20)
+        KillButton.BorderSizePixel = 0
+        KillButton.Text = "INSTANT KILL"
+        KillButton.TextColor3 = Color3.fromRGB(255, 255, 255)
+        KillButton.Font = Enum.Font.GothamBold
+        KillButton.TextSize = 11
+        KillButton.Parent = ActionFrame
+        Instance.new("UICorner", KillButton).CornerRadius = UDim.new(0, 4)
+
+        local ControlsFrame = Instance.new("Frame")
+        ControlsFrame.Size = UDim2.new(1, -10, 0, 30)
+        ControlsFrame.Position = UDim2.new(0, 5, 0, 125)
+        ControlsFrame.BackgroundTransparency = 1
+        ControlsFrame.Parent = MainFrame
+
+        local KAButton = Instance.new("TextButton")
+        KAButton.Size = UDim2.new(0.25, -3, 1, 0)
+        KAButton.BackgroundColor3 = Color3.fromRGB(30, 30, 30)
+        KAButton.BorderSizePixel = 0
+        KAButton.Text = "KILL ALL"
+        KAButton.TextColor3 = Color3.fromRGB(150, 150, 150)
+        KAButton.Font = Enum.Font.GothamBold
+        KAButton.TextSize = 9
+        KAButton.Parent = ControlsFrame
+        Instance.new("UICorner", KAButton).CornerRadius = UDim.new(0, 4)
+
+        local LoopButton = Instance.new("TextButton")
+        LoopButton.Size = UDim2.new(0.25, -3, 1, 0)
+        LoopButton.Position = UDim2.new(0.25, 2, 0, 0)
+        LoopButton.BackgroundColor3 = Color3.fromRGB(30, 30, 30)
+        LoopButton.BorderSizePixel = 0
+        LoopButton.Text = "LOOP"
+        LoopButton.TextColor3 = Color3.fromRGB(150, 150, 150)
+        LoopButton.Font = Enum.Font.GothamBold
+        LoopButton.TextSize = 9
+        LoopButton.Parent = ControlsFrame
+        Instance.new("UICorner", LoopButton).CornerRadius = UDim.new(0, 4)
+
+        local TapButton = Instance.new("TextButton")
+        TapButton.Size = UDim2.new(0.25, -3, 1, 0)
+        TapButton.Position = UDim2.new(0.5, 4, 0, 0)
+        TapButton.BackgroundColor3 = Color3.fromRGB(30, 30, 30)
+        TapButton.BorderSizePixel = 0
+        TapButton.Text = "TAP"
+        TapButton.TextColor3 = Color3.fromRGB(150, 150, 150)
+        TapButton.Font = Enum.Font.GothamBold
+        TapButton.TextSize = 9
+        TapButton.Parent = ControlsFrame
+        Instance.new("UICorner", TapButton).CornerRadius = UDim.new(0, 4)
+
+        local StopButton = Instance.new("TextButton")
+        StopButton.Size = UDim2.new(0.25, -3, 1, 0)
+        StopButton.Position = UDim2.new(0.75, 6, 0, 0)
+        StopButton.BackgroundColor3 = Color3.fromRGB(60, 20, 20)
+        StopButton.BorderSizePixel = 0
+        StopButton.Text = "STOP"
+        StopButton.TextColor3 = Color3.fromRGB(255, 100, 100)
+        StopButton.Font = Enum.Font.GothamBold
+        StopButton.TextSize = 9
+        StopButton.Parent = ControlsFrame
+        Instance.new("UICorner", StopButton).CornerRadius = UDim.new(0, 4)
+
+        local ListContainer = Instance.new("ScrollingFrame")
+        ListContainer.Size = UDim2.new(1, -10, 1, -170)
+        ListContainer.Position = UDim2.new(0, 5, 0, 160)
+        ListContainer.BackgroundTransparency = 1
+        ListContainer.ScrollBarThickness = 4
+        ListContainer.CanvasSize = UDim2.new(0, 0, 0, 0)
+        ListContainer.Parent = MainFrame
+
+        local UIListLayout = Instance.new("UIListLayout")
+        UIListLayout.SortOrder = Enum.SortOrder.Name
+        UIListLayout.Padding = UDim.new(0, 2)
+        UIListLayout.Parent = ListContainer
+
+        UIListLayout:GetPropertyChangedSignal("AbsoluteContentSize"):Connect(function()
+            ListContainer.CanvasSize = UDim2.new(0, 0, 0, UIListLayout.AbsoluteContentSize.Y)
+        end)
+
+        local isVisible = true
+        UserInputService.InputBegan:Connect(function(input, gameProcessed)
+            if gameProcessed then return end
+            if input.KeyCode == TOGGLE_KEY then
+                isVisible = not isVisible
+                MainFrame.Visible = isVisible
+            end
+        end)
+
+        -- ============================================
+        -- TAP MODE LOGIC - MOBILE COMPATIBLE
+        -- ============================================
+        
+        -- PC Mouse Click
+        UserInputService.InputBegan:Connect(function(input, processed)
+            if processed then return end
+            if not tapMode then return end
+            
+            if input.UserInputType == Enum.UserInputType.MouseButton1 then
+                local mouse = LocalPlayer:GetMouse()
+                local targetPart = mouse.Target
+                
+                if targetPart then
+                    local char = targetPart:FindFirstAncestorOfClass("Model")
+                    if char then
+                        local plr = Players:GetPlayerFromCharacter(char)
+                        if plr and plr ~= LocalPlayer then
+                            rangedTarget = plr
+                            highlightCharacter(char)
+                            TargetLabel.Text = "TAP TARGET: " .. plr.Name
+                            TargetLabel.TextColor3 = ACCENT_COLOR
+                            print("[Titan] Tap target locked: " .. plr.Name)
+                        end
+                    end
+                end
+            end
+        end)
+        
+        -- Mobile Touch Tap
+        UserInputService.TouchTap:Connect(function(touchPositions, processed)
+            if processed then return end
+            if not tapMode then return end
+            
+            if #touchPositions > 0 then
+                local touchPos = touchPositions[1]
+                local x, y = touchPos.X, touchPos.Y
+                
+                local plr, char = getTargetFromScreenPos(x, y)
+                
+                if plr and char then
+                    rangedTarget = plr
+                    highlightCharacter(char)
+                    TargetLabel.Text = "TAP TARGET: " .. plr.Name
+                    TargetLabel.TextColor3 = ACCENT_COLOR
+                    print("[Titan] Mobile tap target locked: " .. plr.Name)
+                end
+            end
+        end)
+
+        local function enterFight()
+            if inFight then return end
+            if HitEvent then
+                pcall(function() HitEvent:FireServer("CoreEvent", "Fight") end)
+            end
+            inFight = true
+        end
+
+        local function fireInstantKill(targetChar)
+            if not targetChar or not HitEvent then return end
+            
+            local tRoot = targetChar:FindFirstChild("HumanoidRootPart")
+            local tHead = targetChar:FindFirstChild("Head")
+            local LeftHand = Character:FindFirstChild("LeftHand") or Character:FindFirstChild("Left Arm")
+            local Root = Character:FindFirstChild("HumanoidRootPart")
+            
+            if tRoot and LeftHand and Root then
+                local hitPart = tHead or tRoot
+                local hitPos = hitPart.Position
+                local normal = (Root.Position - hitPos).Unit
+                
+                for i = 1, 10 do
+                    pcall(function()
+                        HitEvent:FireServer(
+                            "HitEvent", "Punch",
+                            { Normal = normal, Instance = hitPart, Position = hitPos },
+                            { SprintAttack = false, Combo = 3, Limb = LeftHand, Anim = 2, NonHit = false }
+                        )
+                    end)
+                end
+            end
+        end
+
+        local function updateTargetDisplay()
+            if rangedTarget then
+                TargetLabel.Text = "TAP TARGET: " .. rangedTarget.Name
+                TargetLabel.TextColor3 = ACCENT_COLOR
+            elseif tapMode then
+                TargetLabel.Text = "TAP MODE: ON - TAP PLAYER"
+                TargetLabel.TextColor3 = Color3.fromRGB(255, 200, 50)
+            elseif next(selectedPlayers) then
+                TargetLabel.Text = "LIST MODE ACTIVE"
+                TargetLabel.TextColor3 = Color3.fromRGB(100, 220, 100)
+            else
+                TargetLabel.Text = "TAP MODE: OFF"
+                TargetLabel.TextColor3 = Color3.fromRGB(150, 150, 150)
+            end
+        end
+
+        EquipButton.MouseButton1Click:Connect(function()
+            if not rangedTarget and not next(selectedPlayers) then
+                TargetLabel.Text = "SELECT TARGETS FIRST"
+                TargetLabel.TextColor3 = Color3.fromRGB(255, 100, 100)
+                task.delay(2, updateTargetDisplay)
+                return
+            end
+            enterFight()
+            
+            if rangedTarget and rangedTarget.Character then
+                 fireInstantKill(rangedTarget.Character)
+            else
+                for plr, _ in pairs(selectedPlayers) do
+                    if plr.Character then fireInstantKill(plr.Character) end
+                end
+            end
+            
+            TargetLabel.Text = "FIST EQUIPPED - READY"
+            TargetLabel.TextColor3 = Color3.fromRGB(255, 200, 50)
+        end)
+
+        KillButton.MouseButton1Click:Connect(function()
+            if not rangedTarget and not next(selectedPlayers) then
+                TargetLabel.Text = "SELECT TARGETS FIRST"
+                TargetLabel.TextColor3 = Color3.fromRGB(255, 100, 100)
+                task.delay(2, updateTargetDisplay)
+                return
+            end
+            if not inFight then
+                TargetLabel.Text = "EQUIP FIST FIRST"
+                TargetLabel.TextColor3 = Color3.fromRGB(255, 100, 100)
+                task.delay(2, updateTargetDisplay)
+                return
+            end
+            
+            if rangedTarget and rangedTarget.Character then
+                 fireInstantKill(rangedTarget.Character)
+            else
+                for plr, _ in pairs(selectedPlayers) do
+                    if plr.Character then fireInstantKill(plr.Character) end
+                end
+            end
+            
+            TargetLabel.Text = "KILL EXECUTED"
+            TargetLabel.TextColor3 = Color3.fromRGB(255, 50, 50)
+            task.delay(2, updateTargetDisplay)
+        end)
+
+        KAButton.MouseButton1Click:Connect(function()
+            killAllMode = not killAllMode
+            selectedPlayers = {}
+            rangedTarget = nil
+            clearHighlight()
+            updateTargetDisplay()
+            KAButton.TextColor3 = killAllMode and Color3.fromRGB(255, 50, 50) or Color3.fromRGB(150, 150, 150)
+            KAButton.BackgroundColor3 = killAllMode and Color3.fromRGB(50, 20, 20) or Color3.fromRGB(30, 30, 30)
+            if killAllMode then enterFight() end
+        end)
+
+        LoopButton.MouseButton1Click:Connect(function()
+            loopMode = not loopMode
+            LoopButton.TextColor3 = loopMode and Color3.fromRGB(50, 255, 50) or Color3.fromRGB(150, 150, 150)
+            LoopButton.BackgroundColor3 = loopMode and Color3.fromRGB(20, 50, 20) or Color3.fromRGB(30, 30, 30)
+        end)
+
+        TapButton.MouseButton1Click:Connect(function()
+            tapMode = not tapMode
+            if not tapMode then
+                rangedTarget = nil
+                clearHighlight()
+            end
+            TapButton.TextColor3 = tapMode and Color3.fromRGB(255, 100, 100) or Color3.fromRGB(150, 150, 150)
+            TapButton.BackgroundColor3 = tapMode and Color3.fromRGB(50, 20, 20) or Color3.fromRGB(30, 30, 30)
+            updateTargetDisplay()
+        end)
+
+        StopButton.MouseButton1Click:Connect(function()
+            killAllMode = false
+            loopMode = false
+            tapMode = false
+            selectedPlayers = {}
+            rangedTarget = nil
+            clearHighlight()
+            inFight = false
+            enabled = false
+            updateTargetDisplay()
+            KAButton.TextColor3 = Color3.fromRGB(150, 150, 150)
+            KAButton.BackgroundColor3 = Color3.fromRGB(30, 30, 30)
+            LoopButton.TextColor3 = Color3.fromRGB(150, 150, 150)
+            LoopButton.BackgroundColor3 = Color3.fromRGB(30, 30, 30)
+            TapButton.TextColor3 = Color3.fromRGB(150, 150, 150)
+            TapButton.BackgroundColor3 = Color3.fromRGB(30, 30, 30)
+            task.delay(0.5, function() enabled = true end)
+        end)
+
+        local function createPlayerButton(player)
+            if player == LocalPlayer then return end
+            local ButtonContainer = Instance.new("Frame")
+            ButtonContainer.Size = UDim2.new(1, 0, 0, 28)
+            ButtonContainer.BackgroundTransparency = 1
+            ButtonContainer.Parent = ListContainer
+
+            local Button = Instance.new("TextButton")
+            Button.Size = UDim2.new(1, -30, 1, 0)
+            Button.Position = UDim2.new(0, 30, 0, 0)
+            Button.BackgroundColor3 = Color3.fromRGB(28, 28, 28)
+            Button.BorderSizePixel = 0
+            Button.Text = player.DisplayName ~= "" and player.DisplayName or player.Name
+            Button.TextColor3 = Color3.fromRGB(220, 220, 220)
+            Button.Font = Enum.Font.Gotham
+            Button.TextSize = 12
+            Button.Parent = ButtonContainer
+            Instance.new("UICorner", Button).CornerRadius = UDim.new(0, 3)
+
+            local CheckIndicator = Instance.new("Frame")
+            CheckIndicator.Size = UDim2.new(0, 20, 0, 20)
+            CheckIndicator.Position = UDim2.new(0, 5, 0.5, -10)
+            CheckIndicator.BackgroundColor3 = Color3.fromRGB(40, 40, 40)
+            CheckIndicator.BorderSizePixel = 0
+            CheckIndicator.Parent = ButtonContainer
+            Instance.new("UICorner", CheckIndicator).CornerRadius = UDim.new(0, 3)
+
+            local function updateSelectionState()
+                if selectedPlayers[player] then
+                    CheckIndicator.BackgroundColor3 = ACCENT_COLOR
+                    Button.BackgroundColor3 = Color3.fromRGB(40, 20, 20)
+                else
+                    CheckIndicator.BackgroundColor3 = Color3.fromRGB(40, 40, 40)
+                    Button.BackgroundColor3 = Color3.fromRGB(28, 28, 28)
+                end
+            end
+
+            Button.MouseButton1Click:Connect(function()
+                if selectedPlayers[player] then
+                    selectedPlayers[player] = nil
+                else
+                    selectedPlayers[player] = true
+                end
+                if killAllMode then
+                    killAllMode = false
+                    KAButton.TextColor3 = Color3.fromRGB(150, 150, 150)
+                    KAButton.BackgroundColor3 = Color3.fromRGB(30, 30, 30)
+                end
+                updateSelectionState()
+                updateTargetDisplay()
+            end)
+            updateSelectionState()
+        end
+
+        local function updateList()
+            for _, child in pairs(ListContainer:GetChildren()) do
+                if child:IsA("GuiObject") then child:Destroy() end
+            end
+            for _, player in pairs(Players:GetPlayers()) do
+                createPlayerButton(player)
+            end
+        end
+
+        RunService.Heartbeat:Connect(function()
+            if not enabled then return end
+            if killAllMode or (loopMode and next(selectedPlayers)) then
+                local now = tick()
+                if now - lastLoopTime < LOOP_COOLDOWN then return end
+                lastLoopTime = now
+
+                if killAllMode then
+                    for _, plr in pairs(Players:GetPlayers()) do
+                        if plr ~= LocalPlayer and plr.Character then
+                            fireInstantKill(plr.Character)
+                        end
+                    end
+                elseif loopMode and inFight then
+                    for plr, _ in pairs(selectedPlayers) do
+                        if plr.Character then fireInstantKill(plr.Character) end
+                    end
+                end
+            end
+        end)
+
+        task.wait(0.5)
+        updateList()
+
+        Players.PlayerAdded:Connect(function(plr)
+            updateList()
+            plr.CharacterAdded:Connect(function(char)
+                if rangedTarget == plr then
+                    task.wait(0.5)
+                    highlightCharacter(char)
+                end
+            end)
+        end)
+        
+        Players.PlayerRemoving:Connect(function(plr)
+            if selectedPlayers[plr] then selectedPlayers[plr] = nil end
+            if rangedTarget == plr then
+                rangedTarget = nil
+                clearHighlight()
+            end
+            updateList()
+            updateTargetDisplay()
+        end)
+        
+        LocalPlayer.CharacterAdded:Connect(function(char)
+            Character = char
+            inFight = false
+        end)
+
+        print("[Titan] Main GUI created successfully")
+    end)
+
+    if not guiSuccess then
+        warn("[Titan] GUI creation failed: " .. tostring(guiError))
+    else
+        print("[Titan] loaded - credits to Titan & j4")
+    end
+end
+
+task.spawn(initGUI)
